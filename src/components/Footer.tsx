@@ -288,6 +288,9 @@ export default function Footer() {
           <Link href="/price-my-trade" className="hover:text-[#C2410C] transition">
             Price My Trade
           </Link>
+          <Link href="/testimonials" className="hover:text-[#C2410C] transition">
+            Testimonials
+          </Link>
           <Link href="/about" className="hover:text-[#C2410C] transition">
             About Us
           </Link>

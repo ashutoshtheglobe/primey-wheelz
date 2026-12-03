@@ -1,4 +1,4 @@
-import { WebsiteData, Vehicle, DetailedListing } from "@/types";
+import { WebsiteData, Vehicle, DetailedListing, WebsiteTestimonial } from "@/types";
 import { determineSaleMethod } from "@/utils/saleMethod";
 
 // Environment Configurations for Dev & Prod Modes
@@ -233,16 +233,19 @@ interface CacheEntry<T> {
 const listingsMemoryCache = new Map<string, CacheEntry<BackendListingsResponse>>();
 const websiteConfigMemoryCache = new Map<string, CacheEntry<WebsiteData | null>>();
 const listingDetailsMemoryCache = new Map<string, CacheEntry<GetListingResult | null>>();
+const testimonialsMemoryCache = new Map<string, CacheEntry<WebsiteTestimonial[]>>();
 
 export function clearAllMemoryCaches(): void {
   listingsMemoryCache.clear();
   websiteConfigMemoryCache.clear();
   listingDetailsMemoryCache.clear();
+  testimonialsMemoryCache.clear();
 }
 
 const inFlightDealerRequests = new Map<string, Promise<BackendListingsResponse>>();
 const inFlightWebsiteConfigRequests = new Map<string, Promise<WebsiteData | null>>();
 const inFlightListingDetailsRequests = new Map<string, Promise<GetListingResult | null>>();
+const inFlightTestimonialsRequests = new Map<string, Promise<WebsiteTestimonial[]>>();
 
 const LISTINGS_CACHE_TTL_MS = 60 * 1000; // 1 minute
 const CONFIG_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -1483,3 +1486,100 @@ export function getListingImageUrls(listing: DetailedListing): string[] {
 
 export const fetchUserListings = fetchDealerListings;
 export const fetchUser883Listings = fetchDealerListings;
+
+/**
+ * Fetches active customer testimonials for the current website slug from backend GraphQL.
+ */
+export async function fetchWebsiteTestimonials(
+  slug: string = "primey-wheelz"
+): Promise<WebsiteTestimonial[]> {
+  const cacheKey = slug.trim().toLowerCase();
+  const cached = testimonialsMemoryCache.get(cacheKey);
+  const now = Date.now();
+  if (cached && now - cached.timestamp < LISTINGS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  if (inFlightTestimonialsRequests.has(cacheKey)) {
+    if (cached) return cached.data;
+    return inFlightTestimonialsRequests.get(cacheKey)!;
+  }
+
+  const fetchPromise = (async (): Promise<WebsiteTestimonial[]> => {
+    const query = `
+      query GetWebsiteTestimonials($slug: String, $includeInactive: Boolean) {
+        getWebsiteTestimonials(slug: $slug, includeInactive: $includeInactive) {
+          id
+          websiteId
+          reviewerName
+          rating
+          wouldRecommend
+          comment
+          reviewDate
+          dealerReply
+          vehiclePurchased
+          customerServiceRating
+          knowledgeRating
+          facilitiesRating
+          financeRating
+          tradeInRating
+          videoUrl
+          videoWidth
+          videoHeight
+          status
+          sortOrder
+          createdAt
+          updatedAt
+        }
+      }
+    `;
+
+    try {
+      const fetchOptions: NextFetchRequestInit = {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+        },
+        body: JSON.stringify({
+          operationName: "GetWebsiteTestimonials",
+          query,
+          variables: { slug, includeInactive: false },
+        }),
+      };
+
+      if (typeof window === "undefined") {
+        fetchOptions.cache = "no-store";
+      }
+
+      const res = await fetch(BACKEND_PUBLIC_GRAPHQL, fetchOptions);
+      if (res.ok) {
+        const result = await res.json();
+        const items = result?.data?.getWebsiteTestimonials;
+        if (Array.isArray(items)) {
+          const mapped: WebsiteTestimonial[] = items.map((item: WebsiteTestimonial) => ({
+            ...item,
+            videoUrl: resolveS3Url(item.videoUrl) || null,
+          }));
+          testimonialsMemoryCache.set(cacheKey, { data: mapped, timestamp: Date.now() });
+          return mapped;
+        }
+      }
+    } catch (error) {
+      console.warn("Backend GetWebsiteTestimonials query error:", error);
+    } finally {
+      inFlightTestimonialsRequests.delete(cacheKey);
+    }
+
+    if (cached) {
+      return cached.data;
+    }
+    return [];
+  })();
+
+  inFlightTestimonialsRequests.set(cacheKey, fetchPromise);
+  if (cached) {
+    return cached.data;
+  }
+  return fetchPromise;
+}

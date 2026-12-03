@@ -158,3 +158,27 @@ export interface GetListingResult {
   totalUserListing: number;
 }
 
+export interface WebsiteTestimonial {
+  id: number;
+  websiteId: number;
+  reviewerName?: string | null;
+  rating: number;
+  wouldRecommend: boolean;
+  comment?: string | null;
+  reviewDate?: string | null;
+  dealerReply?: string | null;
+  vehiclePurchased?: string | null;
+  customerServiceRating?: number | null;
+  knowledgeRating?: number | null;
+  facilitiesRating?: number | null;
+  financeRating?: number | null;
+  tradeInRating?: number | null;
+  videoUrl?: string | null;
+  videoWidth?: number | null;
+  videoHeight?: number | null;
+  status: string;
+  sortOrder: number;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
