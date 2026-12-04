@@ -1,4 +1,11 @@
-import { WebsiteData, Vehicle, DetailedListing } from "@/types";
+import {
+  WebsiteData,
+  Vehicle,
+  DetailedListing,
+  WebsiteTestimonial,
+  ReviewInvitePublicInfo,
+  SubmitPublicTestimonialPayload,
+} from "@/types";
 import { determineSaleMethod } from "@/utils/saleMethod";
 
 // Environment Configurations for Dev & Prod Modes
@@ -233,16 +240,19 @@ interface CacheEntry<T> {
 const listingsMemoryCache = new Map<string, CacheEntry<BackendListingsResponse>>();
 const websiteConfigMemoryCache = new Map<string, CacheEntry<WebsiteData | null>>();
 const listingDetailsMemoryCache = new Map<string, CacheEntry<GetListingResult | null>>();
+const testimonialsMemoryCache = new Map<string, CacheEntry<WebsiteTestimonial[]>>();
 
 export function clearAllMemoryCaches(): void {
   listingsMemoryCache.clear();
   websiteConfigMemoryCache.clear();
   listingDetailsMemoryCache.clear();
+  testimonialsMemoryCache.clear();
 }
 
 const inFlightDealerRequests = new Map<string, Promise<BackendListingsResponse>>();
 const inFlightWebsiteConfigRequests = new Map<string, Promise<WebsiteData | null>>();
 const inFlightListingDetailsRequests = new Map<string, Promise<GetListingResult | null>>();
+const inFlightTestimonialsRequests = new Map<string, Promise<WebsiteTestimonial[]>>();
 
 const LISTINGS_CACHE_TTL_MS = 60 * 1000; // 1 minute
 const CONFIG_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -1483,3 +1493,232 @@ export function getListingImageUrls(listing: DetailedListing): string[] {
 
 export const fetchUserListings = fetchDealerListings;
 export const fetchUser883Listings = fetchDealerListings;
+
+/**
+ * Fetches active customer testimonials for the current website slug from backend GraphQL.
+ */
+export async function fetchWebsiteTestimonials(
+  slug: string = "primey-wheelz"
+): Promise<WebsiteTestimonial[]> {
+  const cacheKey = slug.trim().toLowerCase();
+  const cached = testimonialsMemoryCache.get(cacheKey);
+  const now = Date.now();
+  if (cached && now - cached.timestamp < LISTINGS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  if (inFlightTestimonialsRequests.has(cacheKey)) {
+    if (cached) return cached.data;
+    return inFlightTestimonialsRequests.get(cacheKey)!;
+  }
+
+  const fetchPromise = (async (): Promise<WebsiteTestimonial[]> => {
+    const query = `
+      query GetWebsiteTestimonials($slug: String, $includeInactive: Boolean) {
+        getWebsiteTestimonials(slug: $slug, includeInactive: $includeInactive) {
+          id
+          websiteId
+          reviewerName
+          rating
+          wouldRecommend
+          comment
+          reviewDate
+          dealerReply
+          vehiclePurchased
+          customerServiceRating
+          knowledgeRating
+          facilitiesRating
+          financeRating
+          tradeInRating
+          videoUrl
+          videoWidth
+          videoHeight
+          status
+          sortOrder
+          createdAt
+          updatedAt
+        }
+      }
+    `;
+
+    try {
+      const fetchOptions: NextFetchRequestInit = {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+        },
+        body: JSON.stringify({
+          operationName: "GetWebsiteTestimonials",
+          query,
+          variables: { slug, includeInactive: false },
+        }),
+      };
+
+      if (typeof window === "undefined") {
+        fetchOptions.cache = "no-store";
+      }
+
+      const res = await fetch(BACKEND_PUBLIC_GRAPHQL, fetchOptions);
+      if (res.ok) {
+        const result = await res.json();
+        const items = result?.data?.getWebsiteTestimonials;
+        if (Array.isArray(items)) {
+          const mapped: WebsiteTestimonial[] = items.map((item: WebsiteTestimonial) => ({
+            ...item,
+            videoUrl: resolveS3Url(item.videoUrl) || null,
+          }));
+          testimonialsMemoryCache.set(cacheKey, { data: mapped, timestamp: Date.now() });
+          return mapped;
+        }
+      }
+    } catch (error) {
+      console.warn("Backend GetWebsiteTestimonials query error:", error);
+    } finally {
+      inFlightTestimonialsRequests.delete(cacheKey);
+    }
+
+    if (cached) {
+      return cached.data;
+    }
+    return [];
+  })();
+
+  inFlightTestimonialsRequests.set(cacheKey, fetchPromise);
+  if (cached) {
+    return cached.data;
+  }
+  return fetchPromise;
+}
+
+/**
+ * Validates a review invitation token from an email link.
+ */
+export async function fetchReviewInviteByToken(
+  token: string
+): Promise<ReviewInvitePublicInfo | null> {
+  if (!token?.trim()) return null;
+
+  const query = `
+    query GetReviewInviteByToken($token: String!) {
+      getReviewInviteByToken(token: $token) {
+        valid
+        alreadySubmitted
+        recipientName
+        recipientEmail
+        vehicleTitle
+        vehicleImage
+        website {
+          id
+          companyName
+          slug
+          logo
+          customDomain
+        }
+      }
+    }
+  `;
+
+  try {
+    const res = await fetch(BACKEND_PUBLIC_GRAPHQL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      cache: "no-store",
+      body: JSON.stringify({
+        operationName: "GetReviewInviteByToken",
+        query,
+        variables: { token: token.trim() },
+      }),
+    });
+
+    if (res.ok) {
+      const json = await res.json();
+      return json?.data?.getReviewInviteByToken || null;
+    }
+  } catch (error) {
+    console.warn("Error fetching review invite by token:", error);
+  }
+  return null;
+}
+
+/**
+ * Submits a customer testimonial directly or via an email invite token.
+ */
+export async function submitPublicWebsiteTestimonial(
+  payload: SubmitPublicTestimonialPayload
+): Promise<{
+  success: boolean;
+  testimonial?: WebsiteTestimonial;
+  message?: string;
+}> {
+  const mutation = `
+    mutation SubmitPublicWebsiteTestimonial($input: PublicWebsiteTestimonialInput!) {
+      submitPublicWebsiteTestimonial(input: $input) {
+        id
+        websiteId
+        reviewerName
+        rating
+        wouldRecommend
+        comment
+        reviewDate
+        dealerReply
+        vehiclePurchased
+        customerServiceRating
+        knowledgeRating
+        facilitiesRating
+        financeRating
+        tradeInRating
+        videoUrl
+        videoWidth
+        videoHeight
+        status
+        sortOrder
+        createdAt
+        updatedAt
+      }
+    }
+  `;
+
+  try {
+    const res = await fetch(BACKEND_PUBLIC_GRAPHQL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify({
+        operationName: "SubmitPublicWebsiteTestimonial",
+        query: mutation,
+        variables: { input: payload },
+      }),
+    });
+
+    const json = await res.json();
+    if (res.ok && !json.errors?.length && json.data?.submitPublicWebsiteTestimonial) {
+      testimonialsMemoryCache.clear();
+      const created = json.data.submitPublicWebsiteTestimonial as WebsiteTestimonial;
+      return {
+        success: true,
+        testimonial: {
+          ...created,
+          videoUrl: resolveS3Url(created.videoUrl) || null,
+        },
+      };
+    }
+
+    return {
+      success: false,
+      message:
+        json.errors?.[0]?.message || "Failed to submit your testimonial. Please try again.",
+    };
+  } catch (error) {
+    console.warn("Error submitting public testimonial:", error);
+    return {
+      success: false,
+      message: "Network error submitting your review. Please try again.",
+    };
+  }
+}

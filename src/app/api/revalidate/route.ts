@@ -13,10 +13,11 @@ export async function GET(request: NextRequest) {
   try {
     clearAllMemoryCaches();
     revalidatePath("/vehicles");
+    revalidatePath("/testimonials");
     revalidatePath("/");
     return NextResponse.json({
       revalidated: true,
-      paths: ["/vehicles", "/"],
+      paths: ["/vehicles", "/testimonials", "/"],
       timestamp: new Date().toISOString(),
     });
   } catch (error) {

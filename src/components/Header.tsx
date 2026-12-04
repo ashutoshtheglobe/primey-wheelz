@@ -42,6 +42,7 @@ export default function Header() {
     { label: "Vehicles", href: "/vehicles" },
     { label: "Finance", href: "/finance" },
     { label: "Price My Trade", href: "/price-my-trade" },
+    { label: "Testimonials", href: "/testimonials" },
     { label: "About Us", href: "/about" },
     { label: "Contact", href: "/contact" },
   ];
