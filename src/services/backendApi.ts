@@ -949,6 +949,206 @@ export async function uploadBatchMediaFiles(
   return fallbackList;
 }
 
+/**
+ * Fast Direct-to-S3 single-file upload with real-time XHR progress and abort support,
+ * falling back seamlessly to guest proxy upload (/upload-guest).
+ */
+export async function uploadFileWithProgress(
+  file: File,
+  type: string = "external-website",
+  onProgress?: (percent: number) => void,
+  abortSignal?: AbortSignal
+): Promise<UploadedMediaItem> {
+  const PRESIGNED_BATCH_ENDPOINT = MOTOR_ENQUIRY_ENDPOINT.replace(/\/motorEnquiry\/?$/, "/presigned-upload-batch");
+  const PRESIGNED_COMPLETE_ENDPOINT = MOTOR_ENQUIRY_ENDPOINT.replace(/\/motorEnquiry\/?$/, "/presigned-upload-complete");
+
+  const throwIfAborted = () => {
+    if (abortSignal?.aborted) {
+      throw new DOMException("Upload cancelled", "AbortError");
+    }
+  };
+
+  throwIfAborted();
+
+  let mimetype = file.type;
+  if (!mimetype) {
+    const ext = file.name.toLowerCase();
+    if (ext.endsWith(".mp4") || ext.endsWith(".m4v")) mimetype = "video/mp4";
+    else if (ext.endsWith(".mov")) mimetype = "video/quicktime";
+    else if (ext.endsWith(".webm")) mimetype = "video/webm";
+    else if (ext.endsWith(".ogg") || ext.endsWith(".ogv")) mimetype = "video/ogg";
+    else if (ext.endsWith(".avi")) mimetype = "video/x-msvideo";
+    else if (ext.endsWith(".mkv")) mimetype = "video/x-matroska";
+    else if (ext.endsWith(".pdf")) mimetype = "application/pdf";
+    else mimetype = "application/octet-stream";
+  }
+
+  try {
+    const presignRes = await fetch(PRESIGNED_BATCH_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: abortSignal,
+      body: JSON.stringify({
+        files: [
+          {
+            fieldname: "testimonial_video",
+            originalname: file.name,
+            mimetype,
+            size: file.size,
+          },
+        ],
+        type,
+      }),
+    });
+
+    if (presignRes.ok) {
+      const presignData = await presignRes.json();
+      const item = presignData?.files?.[0];
+      if (presignData?.success && item?.uploadUrl) {
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          const onAbort = () => xhr.abort();
+          if (abortSignal) {
+            if (abortSignal.aborted) {
+              reject(new DOMException("Upload cancelled", "AbortError"));
+              return;
+            }
+            abortSignal.addEventListener("abort", onAbort, { once: true });
+          }
+
+          xhr.open("PUT", item.uploadUrl);
+          xhr.setRequestHeader("Content-Type", item.mimetype || mimetype);
+
+          if (xhr.upload && onProgress) {
+            xhr.upload.onprogress = (ev: ProgressEvent) => {
+              if (ev.lengthComputable) {
+                onProgress(Math.round((ev.loaded / ev.total) * 100));
+              }
+            };
+          }
+
+          xhr.onload = () => {
+            abortSignal?.removeEventListener("abort", onAbort);
+            if (xhr.status >= 200 && xhr.status < 300) resolve();
+            else reject(new Error(`S3 direct upload failed (${xhr.status})`));
+          };
+          xhr.onerror = () => {
+            abortSignal?.removeEventListener("abort", onAbort);
+            reject(new Error("Network error during direct S3 upload"));
+          };
+          xhr.onabort = () => {
+            abortSignal?.removeEventListener("abort", onAbort);
+            reject(new DOMException("Upload cancelled", "AbortError"));
+          };
+          xhr.send(file);
+        });
+
+        throwIfAborted();
+
+        await fetch(PRESIGNED_COMPLETE_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: abortSignal,
+          body: JSON.stringify({ files: presignData.files }),
+        }).catch(() => {});
+
+        const rawPath = item.path || item.filePath || item.filename || item.s3Key || "";
+        const cleanPath = String(rawPath).replace(/^https?:\/\/[^\/]+\//, "").replace(/^\//, "");
+        const fullUrl = `${S3_BASE_URL}${cleanPath}`;
+        return {
+          fieldName: item.fieldname || "testimonial_video",
+          fileName: item.originalname || item.filename || file.name,
+          filePath: cleanPath,
+          fileSize: item.size || file.size,
+          mimeType: item.mimetype || mimetype,
+          url: fullUrl,
+          fullUrl,
+          location: fullUrl,
+          path: cleanPath,
+        };
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === "AbortError" || abortSignal?.aborted) {
+      throw err;
+    }
+    console.warn("Direct S3 upload failed, falling back to guest proxy:", err);
+  }
+
+  throwIfAborted();
+
+  return new Promise<UploadedMediaItem>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    if (abortSignal) {
+      if (abortSignal.aborted) {
+        reject(new DOMException("Upload cancelled", "AbortError"));
+        return;
+      }
+      abortSignal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    xhr.open("POST", UPLOAD_GUEST_ENDPOINT);
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (ev: ProgressEvent) => {
+        if (ev.lengthComputable) {
+          onProgress(Math.round((ev.loaded / ev.total) * 100));
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const data = JSON.parse(xhr.responseText);
+          const doc = Array.isArray(data)
+            ? data[0]
+            : data?.files?.[0] || data?.file || data?.data?.[0] || data;
+          const rawPath = doc?.path || doc?.filePath || doc?.filename || doc?.key || "";
+          const cleanPath = String(rawPath).replace(/^https?:\/\/[^\/]+\//, "").replace(/^\//, "");
+          if (!cleanPath) {
+            reject(new Error("Upload completed without file path"));
+            return;
+          }
+          const fullUrl = `${S3_BASE_URL}${cleanPath}`;
+          resolve({
+            fieldName: "testimonial_video",
+            fileName: doc?.originalname || doc?.filename || file.name,
+            filePath: cleanPath,
+            fileSize: doc?.size || file.size,
+            mimeType: doc?.mimetype || mimetype,
+            url: fullUrl,
+            fullUrl,
+            location: fullUrl,
+            path: cleanPath,
+          });
+        } catch {
+          reject(new Error("Invalid response from upload endpoint"));
+        }
+      } else {
+        reject(new Error(`Upload failed with status ${xhr.status}`));
+      }
+    };
+
+    xhr.onerror = () => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      reject(new Error("Network error during upload"));
+    };
+    xhr.onabort = () => {
+      abortSignal?.removeEventListener("abort", onAbort);
+      reject(new DOMException("Upload cancelled", "AbortError"));
+    };
+
+    const formData = new FormData();
+    formData.append("images", file);
+    formData.append("file", file);
+    formData.append("type", type);
+    xhr.send(formData);
+  });
+}
+
 export interface CreateTradeInInput {
   dealerId?: number | string | null;
   numberPlate?: string | null;
