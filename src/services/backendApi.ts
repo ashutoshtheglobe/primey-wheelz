@@ -776,7 +776,6 @@ export async function uploadMediaFile(
   try {
     const formData = new FormData();
     formData.append("images", file);
-    formData.append("file", file);
     formData.append("type", type);
 
     const res = await fetch(UPLOAD_GUEST_ENDPOINT, {
@@ -1143,7 +1142,6 @@ export async function uploadFileWithProgress(
 
     const formData = new FormData();
     formData.append("images", file);
-    formData.append("file", file);
     formData.append("type", type);
     xhr.send(formData);
   });
