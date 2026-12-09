@@ -150,11 +150,16 @@ export default function TestimonialReviewForm({
       if (videoPreviewUrl) {
         URL.revokeObjectURL(videoPreviewUrl);
       }
+    };
+  }, [videoPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
       if (!promotedToBackgroundRef.current && abortControllerRef.current) {
         abortControllerRef.current.abort();
       }
     };
-  }, [videoPreviewUrl]);
+  }, []);
 
   const startFastBackgroundUpload = (file: File) => {
     if (abortControllerRef.current) {
