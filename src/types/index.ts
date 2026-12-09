@@ -182,3 +182,37 @@ export interface WebsiteTestimonial {
   updatedAt?: string | null;
 }
 
+export interface ReviewInvitePublicInfo {
+  valid: boolean;
+  alreadySubmitted: boolean;
+  recipientName?: string | null;
+  recipientEmail?: string | null;
+  vehicleTitle?: string | null;
+  vehicleImage?: string | null;
+  website?: {
+    id: number;
+    companyName?: string | null;
+    slug?: string | null;
+    logo?: string | null;
+    customDomain?: string | null;
+  } | null;
+}
+
+export interface SubmitPublicTestimonialPayload {
+  token?: string;
+  slug?: string;
+  websiteId?: number;
+  reviewerName?: string;
+  rating: number;
+  wouldRecommend: boolean;
+  comment?: string;
+  vehiclePurchased?: string;
+  customerServiceRating?: number | null;
+  knowledgeRating?: number | null;
+  facilitiesRating?: number | null;
+  financeRating?: number | null;
+  tradeInRating?: number | null;
+  videoUrl?: string | null;
+  videoWidth?: number | null;
+  videoHeight?: number | null;
+}

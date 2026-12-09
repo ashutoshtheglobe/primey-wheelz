@@ -5,6 +5,7 @@ import Link from "next/link";
 import { WebsiteTestimonial } from "@/types";
 import { useWebsite } from "@/context/WebsiteContext";
 import { fetchWebsiteTestimonials } from "@/services/backendApi";
+import TestimonialReviewForm from "@/components/TestimonialReviewForm";
 
 interface TestimonialsClientProps {
   initialTestimonials?: WebsiteTestimonial[];
@@ -69,11 +70,13 @@ function AdaptiveVideoPlayer({
   initialWidth,
   initialHeight,
   compact = false,
+  onExpand,
 }: {
   src: string;
   initialWidth?: number | null;
   initialHeight?: number | null;
   compact?: boolean;
+  onExpand?: () => void;
 }) {
   const [dimensions, setDimensions] = useState<{
     width: number;
@@ -97,22 +100,43 @@ function AdaptiveVideoPlayer({
   if (dimensions) {
     const ratio = dimensions.width / dimensions.height;
     if (ratio < 0.85) {
-      // Portrait / Vertical (e.g. 9:16)
       containerWidthClass = compact ? "w-auto max-w-[220px]" : "w-full max-w-[320px]";
       maxHeightPx = compact ? 340 : 540;
     } else if (ratio <= 1.15) {
-      // Square (e.g. 1:1)
       containerWidthClass = compact ? "w-full max-w-[260px]" : "w-full max-w-[420px]";
       maxHeightPx = compact ? 260 : 440;
     } else {
-      // Landscape / Horizontal (e.g. 16:9, 21:9, 4:3)
       containerWidthClass = compact ? "w-full" : "w-full max-w-3xl";
       maxHeightPx = compact ? 260 : 480;
     }
   }
 
   return (
-    <div className="mt-4 w-full rounded-xl bg-gradient-to-b from-zinc-900 via-zinc-950 to-black p-2.5 sm:p-3.5 border border-zinc-800/80 shadow-inner flex items-center justify-center">
+    <div className="mt-4 relative w-full rounded-xl bg-gradient-to-b from-zinc-900 via-zinc-950 to-black p-2.5 sm:p-3.5 border border-zinc-800/90 shadow-inner flex items-center justify-center group/video">
+      {onExpand && (
+        <button
+          type="button"
+          onClick={onExpand}
+          title="Watch in Theater Mode"
+          className="absolute top-3 right-3 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 hover:bg-[#C2410C] text-white/90 hover:text-white text-[10px] font-mono uppercase tracking-wider border border-white/15 backdrop-blur-md transition cursor-pointer"
+        >
+          <svg
+            className="w-3 h-3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"
+            />
+          </svg>
+          <span>Theater</span>
+        </button>
+      )}
+
       <div
         className={`${containerWidthClass} mx-auto bg-black rounded-lg overflow-hidden shadow-2xl ring-1 ring-white/10`}
         style={
@@ -172,6 +196,9 @@ export default function TestimonialsClient({
   );
   const [showAll, setShowAll] = useState<boolean>(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
+  const [theaterTestimonial, setTheaterTestimonial] =
+    useState<WebsiteTestimonial | null>(null);
+  const [showReviewModal, setShowReviewModal] = useState<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -190,6 +217,17 @@ export default function TestimonialsClient({
       active = false;
     };
   }, [site?.slug, initialTestimonials.length]);
+
+  useEffect(() => {
+    if (!theaterTestimonial) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setTheaterTestimonial(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [theaterTestimonial]);
 
   const companyName = site?.companyName || "Primey Wheelz";
 
@@ -281,7 +319,7 @@ export default function TestimonialsClient({
   return (
     <div className="bg-zinc-950 text-white w-full pb-24 font-sans min-h-screen">
       {/* Hero Banner */}
-      <section className="relative w-full min-h-[340px] md:min-h-[380px] flex items-center justify-center overflow-hidden pt-24 pb-16">
+      <section className="relative w-full min-h-[380px] md:min-h-[430px] flex items-center justify-center overflow-hidden pt-28 pb-20">
         <div className="absolute inset-0">
           <img
             src={
@@ -292,36 +330,67 @@ export default function TestimonialsClient({
             alt="Customer Testimonials"
             className="w-full h-full object-cover opacity-25 scale-105 filter blur-xs"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-zinc-950/80 to-zinc-950" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] h-[220px] bg-[#C2410C]/15 blur-3xl rounded-full pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-zinc-950/85 to-zinc-950" />
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[560px] h-[240px] bg-[#C2410C]/20 blur-3xl rounded-full pointer-events-none" />
         </div>
 
-        <div className="relative z-10 text-center px-4 max-w-3xl mx-auto">
-          <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#C2410C]/15 border border-[#C2410C]/35 text-[#fb923c] text-[11px] font-mono font-bold uppercase tracking-widest mb-4">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#C2410C]" />
+        <div className="relative z-10 text-center px-4 max-w-4xl mx-auto">
+          <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#C2410C]/15 border border-[#C2410C]/35 text-[#fb923c] text-[11px] font-mono font-bold uppercase tracking-widest mb-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#C2410C] animate-pulse" />
             Verified Customer Stories
           </span>
-          <h1 className="text-4xl sm:text-5xl md:text-6xl font-black uppercase tracking-widest font-mono drop-shadow-lg text-white">
+
+          <p className="text-3xl sm:text-4xl md:text-5xl font-cursive text-transparent bg-clip-text bg-gradient-to-r from-white via-amber-100 to-[#C2410C] drop-shadow-md">
+            &ldquo;Driven by trust, proven by drivers&rdquo;
+          </p>
+
+          <h1 className="text-4xl sm:text-5xl md:text-6xl font-black uppercase tracking-widest font-mono drop-shadow-lg text-white mt-2">
             Testimonials
           </h1>
-          <div className="w-16 h-0.5 bg-[#C2410C] mx-auto mt-4" />
+          <div className="w-16 h-0.5 bg-gradient-to-r from-transparent via-[#C2410C] to-transparent mx-auto mt-4" />
           <p className="text-gray-300 text-sm md:text-base mt-4 max-w-xl mx-auto leading-relaxed">
             Real reviews and video testimonials from {companyName} drivers across New Zealand.
           </p>
+
+          {/* Hero Trust Stat Pills */}
+          {stats.total > 0 && (
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/15 backdrop-blur-md text-xs font-mono">
+                <span className="text-[#f5b301] text-sm">★</span>
+                <span className="font-bold text-white">
+                  {stats.averageRating.toFixed(2)} / 5.00
+                </span>
+                <span className="text-gray-400">Rating</span>
+              </div>
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/15 backdrop-blur-md text-xs font-mono">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span className="font-bold text-white">
+                  {stats.recommendPercentage}%
+                </span>
+                <span className="text-gray-400">Would Recommend</span>
+              </div>
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/15 backdrop-blur-md text-xs font-mono">
+                <span className="font-bold text-white">{stats.total}</span>
+                <span className="text-gray-400">
+                  Verified {stats.total === 1 ? "Review" : "Reviews"}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
       {/* Main Content Container */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 -mt-6 relative z-10 space-y-7">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 -mt-8 relative z-10 space-y-8">
         {/* Card 1: Dealership Rating Summary Card */}
         <div className="bg-white text-zinc-900 border border-gray-200/90 rounded-2xl shadow-2xl overflow-hidden">
           <div className="h-1.5 w-full bg-gradient-to-r from-[#C2410C] via-[#f5b301] to-[#105396]" />
 
           <div className="p-6 sm:p-8">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pb-6 border-b border-gray-200">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-gray-200">
               <div className="flex items-center gap-4 sm:gap-5">
                 {/* Dealership Avatar */}
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-zinc-950 border border-zinc-800 text-white flex items-center justify-center flex-shrink-0 overflow-hidden shadow-md">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-zinc-950 border border-zinc-800 text-white flex items-center justify-center flex-shrink-0 overflow-hidden shadow-lg">
                   {site?.logo ? (
                     <img
                       src={site.logo}
@@ -346,11 +415,11 @@ export default function TestimonialsClient({
                 </div>
 
                 <div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <h2 className="text-xl sm:text-2xl font-extrabold text-zinc-900 tracking-tight">
                       {companyName}
                     </h2>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                       <svg className="w-3 h-3 fill-current" viewBox="0 0 20 20">
                         <path
                           fillRule="evenodd"
@@ -362,11 +431,11 @@ export default function TestimonialsClient({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 mt-2">
-                    <StarRating rating={stats.averageRating} size="lg" />
-                    <span className="text-lg font-extrabold text-zinc-900">
+                  <div className="flex flex-wrap items-center gap-3 mt-2">
+                    <span className="text-2xl sm:text-3xl font-black text-zinc-900 leading-none">
                       {stats.total > 0 ? stats.averageRating.toFixed(2) : "0.00"}
                     </span>
+                    <StarRating rating={stats.averageRating} size="lg" />
                     <span className="text-gray-300">|</span>
                     <span className="text-sm font-medium text-gray-600">
                       {stats.total} {stats.total === 1 ? "review" : "reviews"}
@@ -375,61 +444,100 @@ export default function TestimonialsClient({
                 </div>
               </div>
 
-              {/* Right Attribution */}
-              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 self-start sm:self-center">
-                <span className="text-xs text-gray-500">Powered by</span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-[#105396] text-sm">
-                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-xs bg-[#f59e0b] text-white text-[10px] leading-none">
-                    ★
+              {/* Right Attribution + Quick Action */}
+              <div className="flex flex-wrap items-center gap-3 self-start lg:self-center">
+                <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2">
+                  <span className="text-xs text-gray-500">Powered by</span>
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#105396] text-sm">
+                    <span className="inline-flex items-center justify-center w-4 h-4 rounded-xs bg-[#f59e0b] text-white text-[10px] leading-none">
+                      ★
+                    </span>
+                    <span>{site?.poweredBy || "VerifiedScore"}</span>
                   </span>
-                  <span>{site?.poweredBy || "VerifiedScore"}</span>
-                </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowReviewModal(true)}
+                  className="px-4 py-2 rounded-xl bg-[#C2410C] hover:bg-[#a33509] text-white text-xs font-bold uppercase tracking-wider transition shadow-sm cursor-pointer"
+                >
+                  Write a Review ★
+                </button>
+
+                <Link
+                  href="/contact"
+                  className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold uppercase tracking-wider transition"
+                >
+                  Contact Dealer
+                </Link>
               </div>
             </div>
 
             {/* Recommendation Highlight Strip */}
-            <div className="my-5 rounded-xl bg-gradient-to-r from-[#eff6fc] to-[#f8fafc] border border-[#dce9f5] px-4 py-3.5 flex items-center gap-3 text-sm sm:text-base text-[#105396]">
-              <div className="w-8 h-8 rounded-full bg-[#105396]/10 flex items-center justify-center flex-shrink-0">
-                <svg
-                  className="w-4 h-4 text-[#105396]"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14zM7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"
-                  />
-                </svg>
+            <div className="my-6 rounded-xl bg-gradient-to-r from-[#eff6fc] via-[#f4f8fc] to-[#f8fafc] border border-[#dce9f5] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm sm:text-base text-[#105396]">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full bg-[#105396]/10 flex items-center justify-center flex-shrink-0">
+                  <svg
+                    className="w-4 h-4 text-[#105396]"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14zM7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"
+                    />
+                  </svg>
+                </div>
+                <p>
+                  <strong className="font-extrabold text-zinc-900">
+                    {stats.total > 0 ? `${stats.recommendPercentage}%` : "0%"}
+                  </strong>{" "}
+                  of reviewers would recommend this dealer to friends &amp; family
+                </p>
               </div>
-              <p>
-                <strong className="font-extrabold text-zinc-900">
-                  {stats.total > 0 ? `${stats.recommendPercentage}%` : "0%"}
-                </strong>{" "}
-                of reviewers would recommend this dealer to friends &amp; family
-              </p>
+
+              {stats.total > 0 && (
+                <div className="w-full sm:w-44 bg-white/90 rounded-full h-2 border border-[#dce9f5] overflow-hidden flex-shrink-0">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#105396] to-emerald-500 rounded-full transition-all duration-700"
+                    style={{ width: `${stats.recommendPercentage}%` }}
+                  />
+                </div>
+              )}
             </div>
 
-            {/* 5 Category Ratings Grid */}
+            {/* 5 Category Ratings Grid with Visual Progress Bars */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {categoryRows.map((cat) => (
-                <div
-                  key={cat.label}
-                  className="flex items-center justify-between gap-3 rounded-xl bg-slate-50/80 border border-slate-200/80 px-3.5 py-2.5"
-                >
-                  <span className="text-xs sm:text-sm font-medium text-[#1e68a8]">
-                    {cat.label}
-                  </span>
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <StarRating rating={cat.score} size="sm" />
-                    <span className="text-xs font-bold text-zinc-700 w-7 text-right">
-                      {stats.total > 0 ? cat.score.toFixed(1) : "0.0"}
-                    </span>
+              {categoryRows.map((cat) => {
+                const pct = stats.total > 0 ? Math.min(100, (cat.score / 5) * 100) : 0;
+                return (
+                  <div
+                    key={cat.label}
+                    className="rounded-xl bg-slate-50/80 border border-slate-200/80 px-4 py-3 space-y-2 hover:border-[#1e68a8]/30 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs sm:text-sm font-semibold text-[#1e68a8]">
+                        {cat.label}
+                      </span>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <StarRating rating={cat.score} size="sm" />
+                        <span className="text-xs font-bold text-zinc-800 w-7 text-right">
+                          {stats.total > 0 ? cat.score.toFixed(1) : "0.0"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#f5b301] to-[#C2410C] rounded-full transition-all duration-700"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -437,12 +545,12 @@ export default function TestimonialsClient({
         {/* Card 2: Comment Highlights & Videos */}
         <div className="bg-white text-zinc-900 border border-gray-200/90 rounded-2xl shadow-2xl overflow-hidden">
           {/* Header Row */}
-          <div className="px-6 py-4 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 border-b border-gray-200">
+          <div className="px-6 py-4 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 border-b border-gray-200">
             <div className="flex items-center gap-2.5">
               <h3 className="text-base sm:text-lg font-extrabold text-zinc-900">
                 Comment Highlights
               </h3>
-              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-zinc-200/70 text-zinc-700">
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-zinc-900 text-white">
                 {filteredTestimonials.length}
               </span>
             </div>
@@ -508,11 +616,15 @@ export default function TestimonialsClient({
 
           {/* Loading Skeleton */}
           {loading && testimonials.length === 0 && (
-            <div className="p-8 space-y-6">
+            <div className="p-8 grid grid-cols-1 md:grid-cols-3 gap-5">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="animate-pulse space-y-3">
+                <div
+                  key={n}
+                  className="animate-pulse space-y-3 p-5 border border-gray-200 rounded-xl"
+                >
                   <div className="h-4 w-32 bg-gray-200 rounded" />
                   <div className="h-4 w-3/4 bg-gray-200 rounded" />
+                  <div className="h-36 w-full bg-gray-100 rounded-lg" />
                   <div className="h-3 w-48 bg-gray-100 rounded" />
                 </div>
               ))}
@@ -529,16 +641,17 @@ export default function TestimonialsClient({
               </p>
               <p className="text-gray-400 text-sm mt-1">
                 {filterType === "all"
-                  ? "Check back soon to see verified reviews and videos from our customers."
+                  ? "Be the first to share your experience with our dealership."
                   : "Switch back to All to view all customer reviews."}
               </p>
               {filterType === "all" ? (
-                <Link
-                  href="/vehicles"
-                  className="inline-block mt-5 px-5 py-2.5 bg-[#C2410C] hover:bg-[#a33509] text-white text-xs font-bold uppercase tracking-wider rounded transition"
+                <button
+                  type="button"
+                  onClick={() => setShowReviewModal(true)}
+                  className="inline-block mt-5 px-5 py-2.5 bg-[#C2410C] hover:bg-[#a33509] text-white text-xs font-bold uppercase tracking-wider rounded transition cursor-pointer"
                 >
-                  Explore Our Vehicles
-                </Link>
+                  Write the First Review ★
+                </button>
               ) : (
                 <button
                   type="button"
@@ -553,7 +666,7 @@ export default function TestimonialsClient({
 
           {/* Testimonials Grid (1 -> 1 col, 2 -> 2 cols, 3+ -> max 3 cols per row) */}
           {visibleTestimonials.length > 0 && (
-            <div className="p-5 sm:p-6 bg-slate-50/50">
+            <div className="p-5 sm:p-6 bg-slate-50/60">
               <div className={`grid ${gridClass} gap-5 items-stretch`}>
                 {visibleTestimonials.map((item) => {
                   const isExpanded = Boolean(expandedIds[item.id]);
@@ -566,13 +679,13 @@ export default function TestimonialsClient({
                   return (
                     <article
                       key={item.id}
-                      className="flex flex-col justify-between bg-white border border-gray-200 rounded-xl p-5 sm:p-6 shadow-xs hover:shadow-md transition-all"
+                      className="group flex flex-col justify-between bg-white border border-gray-200 rounded-xl p-5 sm:p-6 shadow-xs hover:shadow-xl hover:-translate-y-0.5 hover:border-[#C2410C]/35 transition-all duration-300"
                     >
                       <div>
                         {/* Top Row: Reviewer Avatar + Stars + Recommend + Vehicle */}
                         <div className="flex flex-wrap items-center justify-between gap-2.5">
                           <div className="flex items-center gap-2.5">
-                            <div className="w-9 h-9 rounded-full bg-zinc-900 text-white text-xs font-bold flex items-center justify-center flex-shrink-0">
+                            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-zinc-900 to-zinc-700 ring-2 ring-[#C2410C]/20 text-white text-xs font-bold flex items-center justify-center flex-shrink-0 shadow-xs">
                               {getInitials(reviewerLabel)}
                             </div>
 
@@ -623,11 +736,13 @@ export default function TestimonialsClient({
                           )}
                         </div>
 
-                        {/* Review Comment */}
+                        {/* Quote + Comment */}
                         {item.comment && (
-                          <p className="mt-3.5 text-sm sm:text-[15px] text-zinc-800 leading-relaxed whitespace-pre-line">
-                            &ldquo;{item.comment}&rdquo;
-                          </p>
+                          <div className="mt-4 relative pl-3.5 border-l-2 border-[#C2410C]/40">
+                            <p className="text-sm sm:text-[15px] text-zinc-800 leading-relaxed whitespace-pre-line">
+                              &ldquo;{item.comment}&rdquo;
+                            </p>
+                          </div>
                         )}
 
                         {/* Centered Adaptive Video Cinema Stage */}
@@ -637,6 +752,7 @@ export default function TestimonialsClient({
                             initialWidth={item.videoWidth}
                             initialHeight={item.videoHeight}
                             compact={isCompactCard}
+                            onExpand={() => setTheaterTestimonial(item)}
                           />
                         )}
                       </div>
@@ -647,7 +763,7 @@ export default function TestimonialsClient({
                           <div className="text-xs text-gray-500 flex flex-wrap items-center gap-x-1.5 gap-y-1">
                             <span>
                               Reviewed by{" "}
-                              <strong className="font-semibold text-zinc-700">
+                              <strong className="font-semibold text-zinc-800">
                                 {reviewerLabel}
                               </strong>
                             </span>
@@ -761,31 +877,147 @@ export default function TestimonialsClient({
         </div>
 
         {/* Bottom CTA Card */}
-        <div className="rounded-2xl bg-gradient-to-r from-zinc-900 via-zinc-900 to-zinc-800 border border-white/10 p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
-          <div>
-            <h3 className="text-xl sm:text-2xl font-black uppercase tracking-wider font-mono text-white">
+        <div className="relative rounded-2xl bg-gradient-to-r from-zinc-900 via-zinc-900 to-zinc-800 border border-white/10 p-7 sm:p-9 flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl overflow-hidden">
+          <div className="absolute -right-16 -top-16 w-56 h-56 bg-[#C2410C]/15 blur-3xl rounded-full pointer-events-none" />
+          <div className="relative z-10">
+            <span className="text-[11px] font-mono uppercase tracking-widest text-[#fb923c] font-bold">
+              Experience {companyName}
+            </span>
+            <h3 className="text-xl sm:text-2xl font-black uppercase tracking-wider font-mono text-white mt-1">
               Ready to find your next vehicle?
             </h3>
             <p className="text-sm text-gray-400 mt-1.5">
               Browse our handpicked stock or apply online for fast, flexible finance.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 flex-shrink-0">
+          <div className="relative z-10 flex flex-wrap items-center gap-4 flex-shrink-0">
             <Link
               href="/vehicles"
-              className="px-6 py-3 bg-[#C2410C] hover:bg-[#a33509] text-white text-xs font-bold uppercase tracking-wider font-mono rounded-lg transition shadow-lg"
+              className="relative inline-flex items-center justify-center px-8 py-3.5 font-bold text-xs text-white uppercase tracking-wider font-mono transform hover:scale-105 transition duration-300"
             >
-              Explore Vehicles
+              <span className="absolute inset-0 bg-[#C2410C] -skew-x-12 rounded-xs" />
+              <span className="relative z-10 flex items-center gap-2">
+                Explore Vehicles
+                <svg
+                  className="w-4 h-4"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M14 5l7 7m0 0l-7 7m7-7H3"
+                  />
+                </svg>
+              </span>
             </Link>
             <Link
               href="/finance"
-              className="px-6 py-3 bg-white/5 hover:bg-white/10 text-white border border-white/20 text-xs font-bold uppercase tracking-wider font-mono rounded-lg transition"
+              className="px-6 py-3.5 bg-white/5 hover:bg-white/10 text-white border border-white/20 text-xs font-bold uppercase tracking-wider font-mono rounded-lg transition"
             >
               Apply For Finance
             </Link>
           </div>
         </div>
       </section>
+
+      {/* Theater Mode Modal for Video Testimonials */}
+      {theaterTestimonial?.videoUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setTheaterTestimonial(null)}
+        >
+          <div
+            className="relative w-full max-w-4xl bg-zinc-950 border border-white/15 rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full bg-[#C2410C] text-white text-xs font-bold flex items-center justify-center">
+                  {getInitials(theaterTestimonial.reviewerName)}
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-white">
+                    {theaterTestimonial.reviewerName?.trim() || "Anonymous"}
+                  </h4>
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <StarRating rating={theaterTestimonial.rating} size="sm" />
+                    {theaterTestimonial.vehiclePurchased && (
+                      <span className="text-[11px] text-[#fb923c] font-medium">
+                        &bull; {theaterTestimonial.vehiclePurchased}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTheaterTestimonial(null)}
+                aria-label="Close theater mode"
+                className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+              >
+                <svg
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            <div className="bg-black p-4 sm:p-6 flex items-center justify-center">
+              <video
+                src={theaterTestimonial.videoUrl}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[70vh] w-auto max-w-full rounded-lg object-contain mx-auto"
+              />
+            </div>
+
+            {theaterTestimonial.comment && (
+              <div className="px-6 py-4 border-t border-white/10 bg-zinc-900/70">
+                <p className="text-sm text-gray-200 leading-relaxed">
+                  &ldquo;{theaterTestimonial.comment}&rdquo;
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Write a Review Modal */}
+      {showReviewModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm overflow-y-auto p-4 sm:p-6 flex items-start justify-center"
+          onClick={() => setShowReviewModal(false)}
+        >
+          <div
+            className="w-full max-w-3xl my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <TestimonialReviewForm
+              companyName={companyName}
+              slug={site?.slug || "primey-wheelz"}
+              websiteId={site?.id}
+              onSuccess={(created) => {
+                setTestimonials((prev) => [created, ...prev]);
+              }}
+              onCancel={() => setShowReviewModal(false)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

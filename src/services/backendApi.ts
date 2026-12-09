@@ -1,4 +1,11 @@
-import { WebsiteData, Vehicle, DetailedListing, WebsiteTestimonial } from "@/types";
+import {
+  WebsiteData,
+  Vehicle,
+  DetailedListing,
+  WebsiteTestimonial,
+  ReviewInvitePublicInfo,
+  SubmitPublicTestimonialPayload,
+} from "@/types";
 import { determineSaleMethod } from "@/utils/saleMethod";
 
 // Environment Configurations for Dev & Prod Modes
@@ -1582,4 +1589,136 @@ export async function fetchWebsiteTestimonials(
     return cached.data;
   }
   return fetchPromise;
+}
+
+/**
+ * Validates a review invitation token from an email link.
+ */
+export async function fetchReviewInviteByToken(
+  token: string
+): Promise<ReviewInvitePublicInfo | null> {
+  if (!token?.trim()) return null;
+
+  const query = `
+    query GetReviewInviteByToken($token: String!) {
+      getReviewInviteByToken(token: $token) {
+        valid
+        alreadySubmitted
+        recipientName
+        recipientEmail
+        vehicleTitle
+        vehicleImage
+        website {
+          id
+          companyName
+          slug
+          logo
+          customDomain
+        }
+      }
+    }
+  `;
+
+  try {
+    const res = await fetch(BACKEND_PUBLIC_GRAPHQL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      cache: "no-store",
+      body: JSON.stringify({
+        operationName: "GetReviewInviteByToken",
+        query,
+        variables: { token: token.trim() },
+      }),
+    });
+
+    if (res.ok) {
+      const json = await res.json();
+      return json?.data?.getReviewInviteByToken || null;
+    }
+  } catch (error) {
+    console.warn("Error fetching review invite by token:", error);
+  }
+  return null;
+}
+
+/**
+ * Submits a customer testimonial directly or via an email invite token.
+ */
+export async function submitPublicWebsiteTestimonial(
+  payload: SubmitPublicTestimonialPayload
+): Promise<{
+  success: boolean;
+  testimonial?: WebsiteTestimonial;
+  message?: string;
+}> {
+  const mutation = `
+    mutation SubmitPublicWebsiteTestimonial($input: PublicWebsiteTestimonialInput!) {
+      submitPublicWebsiteTestimonial(input: $input) {
+        id
+        websiteId
+        reviewerName
+        rating
+        wouldRecommend
+        comment
+        reviewDate
+        dealerReply
+        vehiclePurchased
+        customerServiceRating
+        knowledgeRating
+        facilitiesRating
+        financeRating
+        tradeInRating
+        videoUrl
+        videoWidth
+        videoHeight
+        status
+        sortOrder
+        createdAt
+        updatedAt
+      }
+    }
+  `;
+
+  try {
+    const res = await fetch(BACKEND_PUBLIC_GRAPHQL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify({
+        operationName: "SubmitPublicWebsiteTestimonial",
+        query: mutation,
+        variables: { input: payload },
+      }),
+    });
+
+    const json = await res.json();
+    if (res.ok && !json.errors?.length && json.data?.submitPublicWebsiteTestimonial) {
+      testimonialsMemoryCache.clear();
+      const created = json.data.submitPublicWebsiteTestimonial as WebsiteTestimonial;
+      return {
+        success: true,
+        testimonial: {
+          ...created,
+          videoUrl: resolveS3Url(created.videoUrl) || null,
+        },
+      };
+    }
+
+    return {
+      success: false,
+      message:
+        json.errors?.[0]?.message || "Failed to submit your testimonial. Please try again.",
+    };
+  } catch (error) {
+    console.warn("Error submitting public testimonial:", error);
+    return {
+      success: false,
+      message: "Network error submitting your review. Please try again.",
+    };
+  }
 }

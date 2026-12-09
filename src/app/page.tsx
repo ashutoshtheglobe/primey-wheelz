@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
-import { fetchWebsiteConfig, fetchDealerListings } from "@/services/backendApi";
+import {
+  fetchWebsiteConfig,
+  fetchDealerListings,
+  fetchWebsiteTestimonials,
+} from "@/services/backendApi";
 import HomeClient from "./HomeClient";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +43,10 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Home() {
   const site = await fetchWebsiteConfig("primey-wheelz");
-  const listingsData = await fetchDealerListings(site?.userId || undefined, 1, 3);
+  const [listingsData, initialTestimonials] = await Promise.all([
+    fetchDealerListings(site?.userId || undefined, 1, 3),
+    fetchWebsiteTestimonials(site?.slug || "primey-wheelz"),
+  ]);
 
   const initialVehicles = site?.featuredListings && site.featuredListings.length > 0
     ? site.featuredListings.slice(0, 3)
@@ -50,6 +57,7 @@ export default async function Home() {
     <HomeClient
       initialFeaturedVehicles={initialVehicles}
       initialTotalVehicles={initialTotal}
+      initialTestimonials={initialTestimonials}
     />
   );
 }
