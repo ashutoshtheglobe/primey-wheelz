@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
-import { Vehicle } from "@/types";
-import { fetchDealerListings } from "@/services/backendApi";
+import { Vehicle, WebsiteTestimonial } from "@/types";
+import { fetchDealerListings, fetchWebsiteTestimonials } from "@/services/backendApi";
 import { useWebsite } from "@/context/WebsiteContext";
 import { toggleFavourite, getFavourites } from "@/utils/favourites";
 import { determineSaleMethod } from "@/utils/saleMethod";
@@ -11,17 +11,119 @@ import { determineSaleMethod } from "@/utils/saleMethod";
 interface HomeClientProps {
   initialFeaturedVehicles?: Vehicle[];
   initialTotalVehicles?: number;
+  initialTestimonials?: WebsiteTestimonial[];
+}
+
+function HomeStarRating({ rating }: { rating: number }) {
+  const clamped = Math.max(0, Math.min(5, Number(rating || 0)));
+  return (
+    <div className="inline-flex items-center gap-0.5" aria-label={`${clamped.toFixed(1)} out of 5 stars`}>
+      {[0, 1, 2, 3, 4].map((idx) => {
+        const fillPercent = Math.max(0, Math.min(1, clamped - idx)) * 100;
+        return (
+          <span key={idx} className="relative inline-block w-4 h-4">
+            <svg viewBox="0 0 24 24" className="w-full h-full text-[#f5b301]" fill="none" stroke="currentColor" strokeWidth={1.8}>
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"
+              />
+            </svg>
+            {fillPercent > 0 && (
+              <span className="absolute inset-0 overflow-hidden" style={{ width: `${fillPercent}%` }}>
+                <svg viewBox="0 0 24 24" className="w-4 h-4 text-[#f5b301]" fill="currentColor">
+                  <path d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z" />
+                </svg>
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function HomeAdaptiveVideo({
+  src,
+  initialWidth,
+  initialHeight,
+  onExpand,
+}: {
+  src: string;
+  initialWidth?: number | null;
+  initialHeight?: number | null;
+  onExpand?: () => void;
+}) {
+  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(
+    initialWidth && initialHeight ? { width: initialWidth, height: initialHeight } : null
+  );
+
+  let widthClass = "w-full";
+  let maxHeightPx = 230;
+  if (dimensions) {
+    const ratio = dimensions.width / dimensions.height;
+    if (ratio < 0.85) {
+      widthClass = "w-auto max-w-[200px]";
+      maxHeightPx = 300;
+    } else if (ratio <= 1.15) {
+      widthClass = "w-full max-w-[240px]";
+      maxHeightPx = 240;
+    }
+  }
+
+  return (
+    <div className="mt-4 relative w-full rounded-xl bg-black/90 border border-white/10 p-2.5 flex items-center justify-center">
+      {onExpand && (
+        <button
+          type="button"
+          onClick={onExpand}
+          title="Watch in Theater Mode"
+          className="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-full bg-black/75 hover:bg-[#C2410C] text-white/90 text-[10px] font-mono uppercase tracking-wider border border-white/15 backdrop-blur-md transition cursor-pointer"
+        >
+          Theater
+        </button>
+      )}
+      <div
+        className={`${widthClass} mx-auto rounded-lg overflow-hidden bg-black`}
+        style={
+          dimensions
+            ? {
+                aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+                maxHeight: `${maxHeightPx}px`,
+              }
+            : { maxHeight: `${maxHeightPx}px` }
+        }
+      >
+        <video
+          src={src}
+          controls
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            if (v.videoWidth && v.videoHeight) {
+              setDimensions({ width: v.videoWidth, height: v.videoHeight });
+            }
+          }}
+          className="w-full h-full object-contain block"
+        />
+      </div>
+    </div>
+  );
 }
 
 export default function Home({
   initialFeaturedVehicles = [],
   initialTotalVehicles = 0,
+  initialTestimonials = [],
 }: HomeClientProps) {
   const { site } = useWebsite();
   const [featuredVehicles, setFeaturedVehicles] = useState<Vehicle[]>(initialFeaturedVehicles);
   const [totalVehicles, setTotalVehicles] = useState<number>(initialTotalVehicles);
   const [loadingListings, setLoadingListings] = useState<boolean>(initialFeaturedVehicles.length === 0);
   const [favIds, setFavIds] = useState<string[]>([]);
+  const [testimonials, setTestimonials] = useState<WebsiteTestimonial[]>(initialTestimonials);
+  const [theaterItem, setTheaterItem] = useState<WebsiteTestimonial | null>(null);
 
   useEffect(() => {
     const syncFavs = () => {
@@ -43,6 +145,45 @@ export default function Home({
   // Scroll reveal observer state for Body Style Categories ("How car buying should be")
   const [categoriesVisible, setCategoriesVisible] = useState(false);
   const categoriesSectionRef = useRef<HTMLDivElement>(null);
+
+  // Scroll reveal observer state for Testimonials Showcase
+  const [testimonialsVisible, setTestimonialsVisible] = useState(false);
+  const testimonialsSectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchWebsiteTestimonials(site?.slug || "primey-wheelz").then((items) => {
+      if (active && items.length > 0) {
+        setTestimonials(items);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [site?.slug]);
+
+  useEffect(() => {
+    if (!theaterItem) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTheaterItem(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [theaterItem]);
+
+  const testimonialStats = useMemo(() => {
+    const total = testimonials.length;
+    if (total === 0) return { total: 0, avg: "0.00", recommendPct: 0 };
+    const avg = (
+      testimonials.reduce((acc, t) => acc + Number(t.rating || 0), 0) / total
+    ).toFixed(2);
+    const rec = testimonials.filter((t) => t.wouldRecommend !== false).length;
+    return {
+      total,
+      avg,
+      recommendPct: Math.round((rec / total) * 100),
+    };
+  }, [testimonials]);
 
   useEffect(() => {
     if (initialFeaturedVehicles.length > 0 && (!site?.featuredListings || site.featuredListings.length === 0)) {
@@ -117,6 +258,23 @@ export default function Home({
 
     if (financeSectionRef.current) {
       observer.observe(financeSectionRef.current);
+    }
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setTestimonialsVisible(true);
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    if (testimonialsSectionRef.current) {
+      observer.observe(testimonialsSectionRef.current);
     }
 
     return () => observer.disconnect();
@@ -678,6 +836,254 @@ export default function Home({
           </div>
         </div>
       </section>
+
+      {/* TESTIMONIALS SHOWCASE SECTION */}
+      <section
+        ref={testimonialsSectionRef}
+        className="py-24 bg-zinc-950 text-white border-t border-white/10 relative overflow-hidden"
+      >
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-44 bg-[#C2410C]/15 blur-3xl rounded-full pointer-events-none" />
+
+        <div className="max-w-7xl mx-auto px-6 relative z-10">
+          <div
+            className={`flex flex-col md:flex-row justify-between items-start md:items-end mb-14 gap-6 transition-all duration-700 ease-out transform ${
+              testimonialsVisible
+                ? "opacity-100 translate-y-0"
+                : "opacity-0 -translate-y-6 pointer-events-none"
+            }`}
+          >
+            <div>
+              <span className="text-[#C2410C] font-mono text-xs uppercase tracking-widest font-bold">
+                Verified Driver Stories
+              </span>
+              <h2 className="text-3xl md:text-5xl font-black uppercase tracking-wider font-mono text-white mt-2">
+                Customer Testimonials
+              </h2>
+              <div className="w-12 h-0.5 bg-[#C2410C] mt-4" />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4">
+              {testimonialStats.total > 0 && (
+                <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-white/5 border border-white/10 text-xs font-mono">
+                  <span className="text-[#f5b301]">★ {testimonialStats.avg}</span>
+                  <span className="text-gray-500">|</span>
+                  <span className="text-emerald-400 font-bold">
+                    {testimonialStats.recommendPct}% Recommend
+                  </span>
+                </div>
+              )}
+              <Link
+                href="/testimonials"
+                className="text-[#C2410C] hover:text-white font-mono text-sm uppercase tracking-wider font-extrabold flex items-center gap-2 transition"
+              >
+                View All Testimonials ({testimonialStats.total}) &rarr;
+              </Link>
+            </div>
+          </div>
+
+          {testimonials.length === 0 ? (
+            <div className="bg-zinc-900/80 border border-white/10 rounded-2xl p-10 text-center">
+              <p className="text-gray-300 text-base">
+                Read verified experiences from {site?.companyName || "Primey Wheelz"} drivers or share your own story.
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-4">
+                <Link
+                  href="/testimonials/review"
+                  className="relative inline-flex items-center justify-center px-8 py-3.5 font-bold text-xs text-white uppercase tracking-wider font-mono transform hover:scale-105 transition"
+                >
+                  <span className="absolute inset-0 bg-[#C2410C] -skew-x-12 rounded-xs" />
+                  <span className="relative z-10">Write a Review ★</span>
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <>
+              {(() => {
+                const showcaseItems = testimonials.slice(0, 3);
+                const gridCols =
+                  showcaseItems.length === 1
+                    ? "grid-cols-1 max-w-2xl mx-auto"
+                    : showcaseItems.length === 2
+                    ? "grid-cols-1 md:grid-cols-2"
+                    : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3";
+
+                return (
+                  <div className={`grid ${gridCols} gap-6 items-stretch`}>
+                    {showcaseItems.map((item, idx) => {
+                      const reviewer = item.reviewerName?.trim() || "Anonymous";
+                      const initials = reviewer
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((p) => p[0] || "")
+                        .join("")
+                        .toUpperCase();
+                      const formattedDate = item.reviewDate || item.createdAt
+                        ? new Date(item.reviewDate || item.createdAt || "").toLocaleDateString("en-NZ", {
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "";
+
+                      return (
+                        <div
+                          key={item.id}
+                          className={`bg-zinc-900/90 border border-white/10 rounded-2xl p-6 flex flex-col justify-between hover:border-[#C2410C]/60 hover:-translate-y-1.5 hover:shadow-2xl transition-all duration-500 ${
+                            testimonialsVisible
+                              ? "opacity-100 translate-y-0"
+                              : "opacity-0 translate-y-10 pointer-events-none"
+                          }`}
+                          style={{ transitionDelay: `${idx * 120}ms` }}
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-full bg-[#C2410C] text-white text-xs font-black font-mono flex items-center justify-center flex-shrink-0">
+                                  {initials || "PW"}
+                                </div>
+                                <div>
+                                  <p className="text-sm font-bold text-white leading-tight">
+                                    {reviewer}
+                                  </p>
+                                  {formattedDate && (
+                                    <p className="text-[11px] text-gray-400 font-mono">
+                                      {formattedDate}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <HomeStarRating rating={item.rating} />
+                            </div>
+
+                            {item.vehiclePurchased && (
+                              <div className="mt-3">
+                                <span className="inline-block text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full bg-[#C2410C]/15 text-[#fb923c] border border-[#C2410C]/30">
+                                  {item.vehiclePurchased}
+                                </span>
+                              </div>
+                            )}
+
+                            {item.comment && (
+                              <p className="mt-4 text-sm text-gray-200 leading-relaxed pl-3 border-l-2 border-[#C2410C]/60 line-clamp-4 whitespace-pre-line">
+                                &ldquo;{item.comment}&rdquo;
+                              </p>
+                            )}
+
+                            {item.videoUrl && (
+                              <HomeAdaptiveVideo
+                                src={item.videoUrl}
+                                initialWidth={item.videoWidth}
+                                initialHeight={item.videoHeight}
+                                onExpand={() => setTheaterItem(item)}
+                              />
+                            )}
+                          </div>
+
+                          <div className="mt-5 pt-4 border-t border-white/10 flex items-center justify-between text-xs">
+                            <span
+                              className={`font-semibold ${
+                                item.wouldRecommend !== false
+                                  ? "text-emerald-400"
+                                  : "text-gray-400"
+                              }`}
+                            >
+                              {item.wouldRecommend !== false
+                                ? "👍 Recommends Dealer"
+                                : "Verified Review"}
+                            </span>
+                            <Link
+                              href="/testimonials"
+                              className="text-[#C2410C] hover:text-white font-mono uppercase tracking-wider font-bold transition"
+                            >
+                              Read More &rsaquo;
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              <div className="mt-12 flex flex-wrap items-center justify-center gap-4">
+                <Link
+                  href="/testimonials"
+                  className="relative inline-flex items-center justify-center px-9 py-4 font-bold text-xs text-white uppercase tracking-wider font-mono transform hover:scale-105 transition duration-300"
+                >
+                  <span className="absolute inset-0 bg-[#C2410C] -skew-x-12 rounded-xs" />
+                  <span className="relative z-10 flex items-center gap-2">
+                    View All Testimonials
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                    </svg>
+                  </span>
+                </Link>
+
+                <Link
+                  href="/testimonials/review"
+                  className="px-7 py-4 bg-white/5 hover:bg-white/10 text-white border border-white/20 text-xs font-bold uppercase tracking-wider font-mono rounded transition"
+                >
+                  Share Your Review ★
+                </Link>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      {theaterItem?.videoUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setTheaterItem(null)}
+        >
+          <div
+            className="relative w-full max-w-4xl bg-zinc-950 border border-white/15 rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+              <div>
+                <h4 className="text-sm font-bold text-white">
+                  {theaterItem.reviewerName?.trim() || "Anonymous"}
+                </h4>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <HomeStarRating rating={theaterItem.rating} />
+                  {theaterItem.vehiclePurchased && (
+                    <span className="text-xs text-[#fb923c]">
+                      &bull; {theaterItem.vehiclePurchased}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTheaterItem(null)}
+                aria-label="Close theater mode"
+                className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="bg-black p-4 sm:p-6 flex items-center justify-center">
+              <video
+                src={theaterItem.videoUrl}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[70vh] w-auto max-w-full rounded-lg object-contain mx-auto"
+              />
+            </div>
+            {theaterItem.comment && (
+              <div className="px-6 py-4 border-t border-white/10 bg-zinc-900/70">
+                <p className="text-sm text-gray-200 leading-relaxed">
+                  &ldquo;{theaterItem.comment}&rdquo;
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
