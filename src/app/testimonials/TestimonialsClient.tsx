@@ -4,8 +4,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { WebsiteTestimonial } from "@/types";
 import { useWebsite } from "@/context/WebsiteContext";
-import { fetchWebsiteTestimonials } from "@/services/backendApi";
-import TestimonialReviewForm from "@/components/TestimonialReviewForm";
+import {
+  fetchWebsiteTestimonials,
+  submitPublicWebsiteTestimonial,
+} from "@/services/backendApi";
+import TestimonialReviewForm, {
+  QueuedBackgroundReviewSubmit,
+} from "@/components/TestimonialReviewForm";
 
 interface TestimonialsClientProps {
   initialTestimonials?: WebsiteTestimonial[];
@@ -199,6 +204,76 @@ export default function TestimonialsClient({
   const [theaterTestimonial, setTheaterTestimonial] =
     useState<WebsiteTestimonial | null>(null);
   const [showReviewModal, setShowReviewModal] = useState<boolean>(false);
+  const [bgUploadJob, setBgUploadJob] = useState<{
+    fileName: string;
+    reviewerName: string;
+    progress: number;
+    status: "uploading" | "saving" | "completed" | "error";
+    errorMsg?: string;
+  } | null>(null);
+
+  const handleQueueBackgroundSubmit = async (
+    job: QueuedBackgroundReviewSubmit
+  ) => {
+    setShowReviewModal(false);
+    setBgUploadJob({
+      fileName: job.fileName,
+      reviewerName: job.reviewerName,
+      progress: job.initialProgress,
+      status: "uploading",
+    });
+
+    const unsub = job.subscribeProgress((pct) => {
+      setBgUploadJob((prev) =>
+        prev ? { ...prev, progress: pct } : prev
+      );
+    });
+
+    try {
+      const videoPath = await job.uploadPromise;
+      unsub();
+      setBgUploadJob((prev) =>
+        prev ? { ...prev, progress: 100, status: "saving" } : prev
+      );
+
+      const res = await submitPublicWebsiteTestimonial({
+        ...job.payloadWithoutVideo,
+        videoUrl: videoPath,
+      });
+
+      if (!res.success || !res.testimonial) {
+        setBgUploadJob((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: "error",
+                errorMsg: res.message || "Could not publish review",
+              }
+            : prev
+        );
+        return;
+      }
+
+      setTestimonials((prev) => [res.testimonial!, ...prev]);
+      setBgUploadJob((prev) =>
+        prev ? { ...prev, progress: 100, status: "completed" } : prev
+      );
+      setTimeout(() => {
+        setBgUploadJob(null);
+      }, 4000);
+    } catch {
+      unsub();
+      setBgUploadJob((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "error",
+              errorMsg: "Video upload failed. Please try again.",
+            }
+          : prev
+      );
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -1013,9 +1088,69 @@ export default function TestimonialsClient({
               onSuccess={(created) => {
                 setTestimonials((prev) => [created, ...prev]);
               }}
+              onQueueBackgroundSubmit={handleQueueBackgroundSubmit}
               onCancel={() => setShowReviewModal(false)}
             />
           </div>
+        </div>
+      )}
+
+      {/* Background Video Upload Floating Toast */}
+      {bgUploadJob && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 max-w-[92vw] bg-white text-zinc-900 border border-gray-200 rounded-xl shadow-2xl p-4 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="font-bold text-zinc-900 truncate">
+                {bgUploadJob.status === "completed"
+                  ? "Review Published!"
+                  : bgUploadJob.status === "error"
+                  ? "Upload Failed"
+                  : "Uploading Review Video..."}
+              </p>
+              <p className="text-[11px] text-gray-500 truncate mt-0.5">
+                {bgUploadJob.reviewerName} &bull; {bgUploadJob.fileName}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBgUploadJob(null)}
+              className="text-gray-400 hover:text-zinc-900 cursor-pointer"
+              aria-label="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
+
+          {(bgUploadJob.status === "uploading" ||
+            bgUploadJob.status === "saving") && (
+            <div className="mt-2.5">
+              <div className="flex justify-between text-[11px] font-semibold mb-1">
+                <span className="text-[#105396]">
+                  {bgUploadJob.status === "saving"
+                    ? "Publishing review..."
+                    : "Uploading in background..."}
+                </span>
+                <span>{bgUploadJob.progress}%</span>
+              </div>
+              <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#C2410C] transition-all duration-200"
+                  style={{ width: `${bgUploadJob.progress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {bgUploadJob.status === "completed" && (
+            <p className="text-emerald-700 font-semibold mt-2">
+              Your review &amp; video are now live!
+            </p>
+          )}
+          {bgUploadJob.status === "error" && (
+            <p className="text-red-600 font-semibold mt-2">
+              {bgUploadJob.errorMsg}
+            </p>
+          )}
         </div>
       )}
     </div>

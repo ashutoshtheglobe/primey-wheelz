@@ -1,12 +1,21 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { WebsiteTestimonial } from "@/types";
+import { SubmitPublicTestimonialPayload, WebsiteTestimonial } from "@/types";
 import {
   submitPublicWebsiteTestimonial,
-  uploadBatchMediaFiles,
+  uploadFileWithProgress,
 } from "@/services/backendApi";
+
+export interface QueuedBackgroundReviewSubmit {
+  fileName: string;
+  reviewerName: string;
+  initialProgress: number;
+  uploadPromise: Promise<string>;
+  payloadWithoutVideo: Omit<SubmitPublicTestimonialPayload, "videoUrl">;
+  subscribeProgress: (listener: (pct: number) => void) => () => void;
+}
 
 interface TestimonialReviewFormProps {
   companyName: string;
@@ -17,6 +26,7 @@ interface TestimonialReviewFormProps {
   lockedVehicleTitle?: string | null;
   lockedVehicleImage?: string | null;
   onSuccess?: (created: WebsiteTestimonial) => void;
+  onQueueBackgroundSubmit?: (job: QueuedBackgroundReviewSubmit) => void;
   onCancel?: () => void;
 }
 
@@ -94,6 +104,7 @@ export default function TestimonialReviewForm({
   lockedVehicleTitle = null,
   lockedVehicleImage = null,
   onSuccess,
+  onQueueBackgroundSubmit,
   onCancel,
 }: TestimonialReviewFormProps) {
   const [reviewerName, setReviewerName] = useState(initialReviewerName);
@@ -115,6 +126,19 @@ export default function TestimonialReviewForm({
   const [videoWidth, setVideoWidth] = useState<number | null>(null);
   const [videoHeight, setVideoHeight] = useState<number | null>(null);
 
+  const [uploadState, setUploadState] = useState<
+    "idle" | "uploading" | "uploaded" | "error"
+  >("idle");
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadedVideoPath, setUploadedVideoPath] = useState<string | null>(
+    null
+  );
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const uploadPromiseRef = useRef<Promise<string> | null>(null);
+  const progressListenersRef = useRef<Set<(pct: number) => void>>(new Set());
+  const promotedToBackgroundRef = useRef<boolean>(false);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -126,8 +150,52 @@ export default function TestimonialReviewForm({
       if (videoPreviewUrl) {
         URL.revokeObjectURL(videoPreviewUrl);
       }
+      if (!promotedToBackgroundRef.current && abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
     };
   }, [videoPreviewUrl]);
+
+  const startFastBackgroundUpload = (file: File) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    promotedToBackgroundRef.current = false;
+    setUploadState("uploading");
+    setUploadProgress(0);
+    setUploadedVideoPath(null);
+
+    const promise = uploadFileWithProgress(
+      file,
+      "external-website",
+      (pct) => {
+        setUploadProgress(pct);
+        progressListenersRef.current.forEach((fn) => fn(pct));
+      },
+      controller.signal
+    )
+      .then((item) => {
+        setUploadProgress(100);
+        setUploadState("uploaded");
+        setUploadedVideoPath(item.filePath);
+        progressListenersRef.current.forEach((fn) => fn(100));
+        return item.filePath;
+      })
+      .catch((err: unknown) => {
+        const isAbort =
+          err instanceof DOMException && err.name === "AbortError";
+        if (!isAbort && !controller.signal.aborted) {
+          setUploadState("error");
+        }
+        throw err;
+      });
+
+    uploadPromiseRef.current = promise;
+    return promise;
+  };
 
   const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg(null);
@@ -157,9 +225,17 @@ export default function TestimonialReviewForm({
     setVideoWidth(null);
     setVideoHeight(null);
     setVideoPreviewUrl(URL.createObjectURL(file));
+
+    // Immediately start fast Direct-to-S3 upload in the background
+    startFastBackgroundUpload(file).catch(() => {});
   };
 
   const removeVideo = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    uploadPromiseRef.current = null;
     if (videoPreviewUrl) {
       URL.revokeObjectURL(videoPreviewUrl);
     }
@@ -167,6 +243,9 @@ export default function TestimonialReviewForm({
     setVideoPreviewUrl(null);
     setVideoWidth(null);
     setVideoHeight(null);
+    setUploadState("idle");
+    setUploadProgress(0);
+    setUploadedVideoPath(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -181,27 +260,7 @@ export default function TestimonialReviewForm({
       return;
     }
 
-    setIsSubmitting(true);
-
-    let uploadedVideoPath: string | null = null;
-    if (videoFile) {
-      setStatusMsg("Uploading your video testimonial...");
-      const uploaded = await uploadBatchMediaFiles(
-        [videoFile],
-        "external-website",
-        (msg) => setStatusMsg(msg)
-      );
-      if (!uploaded || uploaded.length === 0 || !uploaded[0].filePath) {
-        setIsSubmitting(false);
-        setStatusMsg(null);
-        setErrorMsg("Failed to upload video. Please try again.");
-        return;
-      }
-      uploadedVideoPath = uploaded[0].filePath;
-    }
-
-    setStatusMsg("Publishing your review...");
-    const result = await submitPublicWebsiteTestimonial({
+    const basePayload: Omit<SubmitPublicTestimonialPayload, "videoUrl"> = {
       token: token || undefined,
       slug: token ? undefined : slug,
       websiteId: token ? undefined : websiteId,
@@ -209,15 +268,65 @@ export default function TestimonialReviewForm({
       rating,
       wouldRecommend,
       comment: comment.trim(),
-      vehiclePurchased: lockedVehicleTitle || vehiclePurchased.trim() || undefined,
+      vehiclePurchased:
+        lockedVehicleTitle || vehiclePurchased.trim() || undefined,
       customerServiceRating,
       knowledgeRating,
       facilitiesRating,
       financeRating,
       tradeInRating,
-      videoUrl: uploadedVideoPath,
       videoWidth,
       videoHeight,
+    };
+
+    // If a video is still uploading and parent supports background submission (modal mode),
+    // hand off the upload + save to the background so the user can move forward immediately!
+    if (
+      videoFile &&
+      uploadState === "uploading" &&
+      uploadPromiseRef.current &&
+      onQueueBackgroundSubmit
+    ) {
+      promotedToBackgroundRef.current = true;
+      onQueueBackgroundSubmit({
+        fileName: videoFile.name,
+        reviewerName: basePayload.reviewerName || "Anonymous",
+        initialProgress: uploadProgress,
+        uploadPromise: uploadPromiseRef.current,
+        payloadWithoutVideo: basePayload,
+        subscribeProgress: (listener) => {
+          progressListenersRef.current.add(listener);
+          return () => {
+            progressListenersRef.current.delete(listener);
+          };
+        },
+      });
+      return;
+    }
+
+    setIsSubmitting(true);
+
+    let finalVideoPath: string | null = uploadedVideoPath;
+    if (videoFile && !finalVideoPath) {
+      try {
+        setStatusMsg("Finishing fast video upload...");
+        const promiseToAwait =
+          uploadState === "uploading" && uploadPromiseRef.current
+            ? uploadPromiseRef.current
+            : startFastBackgroundUpload(videoFile);
+        finalVideoPath = await promiseToAwait;
+      } catch {
+        setIsSubmitting(false);
+        setStatusMsg(null);
+        setErrorMsg("Failed to upload video. Please try again.");
+        return;
+      }
+    }
+
+    setStatusMsg("Publishing your review...");
+    const result = await submitPublicWebsiteTestimonial({
+      ...basePayload,
+      videoUrl: finalVideoPath,
     });
 
     setIsSubmitting(false);
@@ -494,7 +603,7 @@ export default function TestimonialReviewForm({
           />
         </div>
 
-        {/* Optional Video Testimonial Upload */}
+        {/* Optional Video Testimonial Upload (Immediate Fast Background Upload) */}
         <div className="rounded-xl border border-dashed border-gray-300 bg-slate-50/70 p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -502,7 +611,7 @@ export default function TestimonialReviewForm({
                 Add a Video Testimonial (Optional)
               </p>
               <p className="text-xs text-gray-500 mt-0.5">
-                Supports horizontal, vertical, or square videos (MP4, MOV, WEBM up to 150MB).
+                Uploads directly in the background while you write your review (MP4, MOV, WEBM up to 150MB).
               </p>
             </div>
 
@@ -530,21 +639,60 @@ export default function TestimonialReviewForm({
           </div>
 
           {videoPreviewUrl && (
-            <div className="mt-4 w-full rounded-xl bg-zinc-950 p-3 flex items-center justify-center">
-              <video
-                src={videoPreviewUrl}
-                controls
-                playsInline
-                preload="metadata"
-                onLoadedMetadata={(e) => {
-                  const v = e.currentTarget;
-                  if (v.videoWidth && v.videoHeight) {
-                    setVideoWidth(v.videoWidth);
-                    setVideoHeight(v.videoHeight);
-                  }
-                }}
-                className="max-h-64 w-auto max-w-full rounded-lg object-contain mx-auto"
-              />
+            <div className="mt-4 space-y-3">
+              {uploadState !== "idle" && (
+                <div className="rounded-lg bg-white border border-slate-200 p-3">
+                  <div className="flex items-center justify-between text-xs font-semibold mb-1.5">
+                    <span
+                      className={
+                        uploadState === "uploaded"
+                          ? "text-emerald-700"
+                          : uploadState === "error"
+                          ? "text-red-600"
+                          : "text-[#105396]"
+                      }
+                    >
+                      {uploadState === "uploaded"
+                        ? "✓ Video uploaded & ready — Submit will be instant!"
+                        : uploadState === "error"
+                        ? "Upload interrupted — will retry on Submit"
+                        : onQueueBackgroundSubmit
+                        ? "⚡ Fast uploading in background — you can submit anytime!"
+                        : "⚡ Fast uploading in background while you fill out the form..."}
+                    </span>
+                    <span className="text-zinc-700">{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-200 ${
+                        uploadState === "uploaded"
+                          ? "bg-emerald-600"
+                          : uploadState === "error"
+                          ? "bg-red-500"
+                          : "bg-[#C2410C]"
+                      }`}
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="w-full rounded-xl bg-zinc-950 p-3 flex items-center justify-center">
+                <video
+                  src={videoPreviewUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget;
+                    if (v.videoWidth && v.videoHeight) {
+                      setVideoWidth(v.videoWidth);
+                      setVideoHeight(v.videoHeight);
+                    }
+                  }}
+                  className="max-h-64 w-auto max-w-full rounded-lg object-contain mx-auto"
+                />
+              </div>
             </div>
           )}
         </div>
@@ -581,7 +729,11 @@ export default function TestimonialReviewForm({
           >
             <span className="absolute inset-0 bg-[#C2410C] -skew-x-12 rounded-xs" />
             <span className="relative z-10 flex items-center gap-2">
-              {isSubmitting ? "Submitting..." : "Submit Review ★"}
+              {isSubmitting
+                ? "Submitting..."
+                : uploadState === "uploading" && onQueueBackgroundSubmit
+                ? "Submit & Finish Upload in Background ★"
+                : "Submit Review ★"}
             </span>
           </button>
         </div>
