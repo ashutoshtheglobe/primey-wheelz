@@ -7,6 +7,7 @@ import {
   SubmitPublicTestimonialPayload,
 } from "@/types";
 import { determineSaleMethod } from "@/utils/saleMethod";
+import { getOrCreateVisitorId, markVisitorEmailCaptured } from "@/utils/visitor";
 
 // Environment Configurations for Dev & Prod Modes
 export const ENV_CONFIG = {
@@ -702,12 +703,16 @@ export interface MotorEnquiryPayload {
   listingId?: number | string;
   preferredDate?: string;
   type?: string;
+  visitorId?: string | null;
+  websiteSlug?: string;
 }
 
 export async function sendMotorEnquiry(payload: MotorEnquiryPayload): Promise<{ success: boolean; message?: string }> {
   const recipientEmails = payload.toEmails && payload.toEmails.length > 0
     ? payload.toEmails
     : [payload.email || "ashup8998+2@gmail.com"];
+
+  const visitorId = payload.visitorId || getOrCreateVisitorId();
 
   const bodyPayload = {
     ...payload,
@@ -717,6 +722,8 @@ export async function sendMotorEnquiry(payload: MotorEnquiryPayload): Promise<{ 
     message: payload.message || "Enquiry details",
     listingTitle: payload.listingTitle || `Enquiry from ${payload.name || "Customer"}`,
     toEmails: recipientEmails,
+    visitorId,
+    websiteSlug: payload.websiteSlug || "primey-wheelz",
   };
 
   // Ensure listingTitle and toEmails are not overwritten with empty values
@@ -740,6 +747,7 @@ export async function sendMotorEnquiry(payload: MotorEnquiryPayload): Promise<{ 
     const data = await res.json().catch(() => ({}));
 
     if (res.ok && !data.error) {
+      if (payload.email) markVisitorEmailCaptured();
       return { success: true, message: data?.message || "Your query has been sent to the seller!" };
     } else {
       return { success: false, message: data?.error || data?.message || "Failed to send enquiry to seller." };
@@ -1207,6 +1215,8 @@ export async function submitTradeInApplication(input: CreateTradeInInput): Promi
     updatedMessage += "\n\nATTACHED VEHICLE PHOTOS:\n" + photoStringUrls.map((url, i) => `${i + 1}. ${url}`).join("\n");
   }
 
+  const visitorId = getOrCreateVisitorId();
+
   // 1. Prepare REST API payload for /tradeInEnquiry endpoint (includes photoUrls, media, images, photos)
   const restPayload = {
     dealerId: input.dealerId ? Number(input.dealerId) : DEFAULT_DEALER_ID,
@@ -1223,6 +1233,8 @@ export async function submitTradeInApplication(input: CreateTradeInInput): Promi
     images: photoStringUrls,
     photos: fullPhotoUrls,
     toEmails: recipientEmails,
+    visitorId,
+    websiteSlug: "primey-wheelz",
   };
 
   // 2. Prepare GraphQL mutation input strictly matching CreateTradeInEnquiryInput schema
@@ -1235,6 +1247,7 @@ export async function submitTradeInApplication(input: CreateTradeInInput): Promi
     phone: input.phone || "",
     email: input.email || "",
     message: updatedMessage,
+    visitorId,
     photoUrls: fullPhotoUrls.map((p) => ({
       fieldName: p.fieldName || "photo",
       fileName: p.fileName || "photo.webp",
@@ -1277,6 +1290,7 @@ export async function submitTradeInApplication(input: CreateTradeInInput): Promi
     if (res.ok) {
       const data = await res.json();
       if (data?.data?.createTradeInEnquiry?.id || !data?.errors) {
+        if (input.email) markVisitorEmailCaptured();
         return { success: true, message: "Trade-in details submitted successfully!" };
       }
     }
@@ -1285,6 +1299,7 @@ export async function submitTradeInApplication(input: CreateTradeInInput): Promi
   }
 
   if (restSuccess) {
+    if (input.email) markVisitorEmailCaptured();
     return { success: true, message: "Trade-in details submitted successfully!" };
   }
 
@@ -1330,6 +1345,9 @@ export async function submitWebsiteFinanceApplication(
     }
   `;
 
+  const visitorId = getOrCreateVisitorId();
+  const payloadWithVisitor = visitorId ? { ...payload, visitorId } : payload;
+
   try {
     const res = await fetch(BACKEND_PUBLIC_GRAPHQL, {
       method: "POST",
@@ -1339,13 +1357,14 @@ export async function submitWebsiteFinanceApplication(
       },
       body: JSON.stringify({
         query: mutation,
-        variables: { slug, payload }
+        variables: { slug, payload: payloadWithVisitor }
       }),
     });
 
     if (res.ok) {
       const data = await res.json();
       if (data?.data?.submitWebsiteFinanceApplication) {
+        if (payload?.email) markVisitorEmailCaptured();
         return { success: true, message: "Finance application submitted successfully!" };
       }
       if (data?.errors && data.errors.length > 0) {
@@ -1372,6 +1391,9 @@ export async function submitWebsiteContactEnquiry(
     }
   `;
 
+  const visitorId = getOrCreateVisitorId();
+  const payloadWithVisitor = visitorId ? { ...payload, visitorId } : payload;
+
   try {
     const res = await fetch(BACKEND_PUBLIC_GRAPHQL, {
       method: "POST",
@@ -1381,13 +1403,14 @@ export async function submitWebsiteContactEnquiry(
       },
       body: JSON.stringify({
         query: mutation,
-        variables: { slug, payload }
+        variables: { slug, payload: payloadWithVisitor }
       }),
     });
 
     if (res.ok) {
       const data = await res.json();
       if (data?.data?.submitWebsiteContactEnquiry) {
+        if (payload?.email) markVisitorEmailCaptured();
         return { success: true, message: "Contact enquiry submitted successfully!" };
       }
       if (data?.errors && data.errors.length > 0) {
@@ -1917,6 +1940,138 @@ export async function submitPublicWebsiteTestimonial(
     return {
       success: false,
       message: "Network error submitting your review. Please try again.",
+    };
+  }
+}
+
+/**
+ * Tracks a visitor engagement event (e.g. page_view, favorite_added, share, agent_call_click)
+ * in the backend AnalyticsEvents table with external storefront metadata.
+ */
+export async function trackAnalyticsEvent(params: {
+  eventType: string;
+  listingId?: number | string | null;
+  vendorId?: number | string | null;
+  websiteSlug?: string | null;
+  payload?: Record<string, any>;
+}): Promise<void> {
+  if (typeof window === "undefined") return;
+
+  const visitorId = getOrCreateVisitorId();
+  if (!visitorId) return;
+
+  const numericListingId =
+    params.listingId !== undefined && params.listingId !== null
+      ? parseInt(String(params.listingId), 10)
+      : null;
+  const numericVendorId =
+    params.vendorId !== undefined && params.vendorId !== null
+      ? parseInt(String(params.vendorId), 10)
+      : DEFAULT_DEALER_ID;
+
+  const mutation = `
+    mutation TrackAnalyticsEvent($input: TrackAnalyticsEventInput) {
+      trackAnalyticsEvent(input: $input) {
+        id
+      }
+    }
+  `;
+
+  try {
+    await fetch(BACKEND_PUBLIC_GRAPHQL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify({
+        operationName: "TrackAnalyticsEvent",
+        query: mutation,
+        variables: {
+          input: {
+            vendorId: Number.isFinite(numericVendorId) ? numericVendorId : DEFAULT_DEALER_ID,
+            listingId: numericListingId && Number.isFinite(numericListingId) ? numericListingId : null,
+            eventType: params.eventType,
+            visitorId,
+            payload: {
+              ...(params.payload || {}),
+              source: "external_website",
+              websiteSlug: params.websiteSlug || "primey-wheelz",
+              websiteOrigin: window.location.origin,
+              dealerId: Number.isFinite(numericVendorId) ? numericVendorId : DEFAULT_DEALER_ID,
+            },
+          },
+        },
+      }),
+    });
+  } catch (error) {
+    console.warn("Analytics tracking failed:", error);
+  }
+}
+
+/**
+ * Subscribes a visitor's email (linked to their visitorId) for vehicle alerts & marketing emails.
+ */
+export async function subscribeToNewsletter(params: {
+  email: string;
+  name?: string;
+  source?: string;
+}): Promise<{ success: boolean; message?: string }> {
+  const email = params.email.trim().toLowerCase();
+  if (!email) {
+    return { success: false, message: "Please enter a valid email address." };
+  }
+
+  const visitorId = getOrCreateVisitorId();
+  const mutation = `
+    mutation NewsletterSignUp($input: CreateNewsletterInput!) {
+      newsletterSignUp(input: $input) {
+        success
+        message
+      }
+    }
+  `;
+
+  try {
+    const res = await fetch(BACKEND_PUBLIC_GRAPHQL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+      },
+      body: JSON.stringify({
+        operationName: "NewsletterSignUp",
+        query: mutation,
+        variables: {
+          input: {
+            email,
+            name: params.name?.trim() || null,
+            visitorId,
+            source: params.source || "primey-wheelz",
+            consent: true,
+          },
+        },
+      }),
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && !json.errors?.length && json.data?.newsletterSignUp?.success) {
+      markVisitorEmailCaptured();
+      return {
+        success: true,
+        message: json.data.newsletterSignUp.message || "Subscribed successfully!",
+      };
+    }
+
+    return {
+      success: false,
+      message: json.errors?.[0]?.message || "Could not subscribe right now. Please try again.",
+    };
+  } catch (error) {
+    console.warn("Newsletter signup error:", error);
+    return {
+      success: false,
+      message: "Network error subscribing. Please try again.",
     };
   }
 }

@@ -7,6 +7,7 @@ import {
   getListingImageUrls,
   fetchDealerListings,
   sendMotorEnquiry,
+  trackAnalyticsEvent,
 } from "@/services/backendApi";
 import { DetailedListing, Vehicle, ListingContact, GetListingResult } from "@/types";
 import { useWebsite } from "@/context/WebsiteContext";
@@ -58,6 +59,25 @@ export default function ListingDetailPage({
   const [favIds, setFavIds] = useState<string[]>([]);
 
   const heroRef = useRef<HTMLDivElement>(null);
+  const lastTrackedListingIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!listing?.id) return;
+    const currentId = String(listing.id);
+    if (lastTrackedListingIdRef.current === currentId) return;
+    lastTrackedListingIdRef.current = currentId;
+
+    trackAnalyticsEvent({
+      eventType: "page_view",
+      listingId: listing.id,
+      vendorId: listing.user?.id || site?.userId,
+      websiteSlug: site?.slug || "primey-wheelz",
+      payload: {
+        page_type: "listing_detail",
+        listing_title: listing.title,
+      },
+    });
+  }, [listing?.id, listing?.title, listing?.user?.id, site?.userId, site?.slug]);
 
   useEffect(() => {
     if (initialListingData?.listing && String(initialListingData.listing.id) === String(listingId)) {
@@ -138,6 +158,14 @@ export default function ListingDetailPage({
     e.stopPropagation();
     toggleFavourite(item);
     const nextState = isFavourite(String(item.id));
+    if (nextState) {
+      trackAnalyticsEvent({
+        eventType: "favorite_added",
+        listingId: item.id,
+        vendorId: site?.userId,
+        websiteSlug: site?.slug || "primey-wheelz",
+      });
+    }
     triggerToast(nextState ? "Saved to your Garage! ❤️" : "Removed from Garage");
   };
 
@@ -160,12 +188,28 @@ export default function ListingDetailPage({
     toggleFavourite(vehicleObj);
     const nextSavedState = isFavourite(String(listing.id));
     setIsSaved(nextSavedState);
+    if (nextSavedState) {
+      trackAnalyticsEvent({
+        eventType: "favorite_added",
+        listingId: listing.id,
+        vendorId: listing.user?.id || site?.userId,
+        websiteSlug: site?.slug || "primey-wheelz",
+      });
+    }
     triggerToast(nextSavedState ? "Saved to your Garage! ❤️" : "Removed from Garage");
   };
 
   const handleShare = () => {
     if (typeof window !== "undefined") {
       navigator.clipboard.writeText(window.location.href);
+      if (listing?.id) {
+        trackAnalyticsEvent({
+          eventType: "share",
+          listingId: listing.id,
+          vendorId: listing.user?.id || site?.userId,
+          websiteSlug: site?.slug || "primey-wheelz",
+        });
+      }
       triggerToast("Listing link copied to clipboard! 📋");
     }
   };
@@ -214,6 +258,7 @@ export default function ListingDetailPage({
       listingId: listing.id,
       preferredDate: formData.preferredDate,
       type: activeModal || "enquire",
+      websiteSlug: site?.slug || "primey-wheelz",
     });
 
     setIsSubmittingEnquiry(false);
@@ -1123,7 +1168,18 @@ export default function ListingDetailPage({
                         {c.phone && (
                           <div>
                             <span className="text-gray-500">Ph: </span>
-                            <a href={`tel:${c.phone}`} className="text-white hover:text-[#C2410C] transition font-bold">
+                            <a
+                              href={`tel:${c.phone}`}
+                              onClick={() => {
+                                trackAnalyticsEvent({
+                                  eventType: "agent_call_click",
+                                  listingId: listing.id,
+                                  vendorId: listing.user?.id || site?.userId,
+                                  websiteSlug: site?.slug || "primey-wheelz",
+                                });
+                              }}
+                              className="text-white hover:text-[#C2410C] transition font-bold"
+                            >
                               {c.phone}
                             </a>
                           </div>

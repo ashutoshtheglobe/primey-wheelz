@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useWebsite } from "@/context/WebsiteContext";
+import { FooterAlertsSignup } from "@/components/VehicleAlertsSignup";
 
 export default function Footer() {
   const pathname = usePathname();
@@ -235,9 +236,9 @@ export default function Footer() {
           </div>
         </div>
 
-        {/* Column 3: Interactive Google Map Widget */}
-        {address && (
-          <div className="flex flex-col items-start w-full space-y-4">
+        {/* Column 3: Interactive Google Map Widget + Vehicle Alerts */}
+        <div className="flex flex-col items-start w-full space-y-4">
+          {address && (
             <div className="relative w-full h-[230px] rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl bg-zinc-950 group">
               <iframe
                 width="100%"
@@ -264,8 +265,9 @@ export default function Footer() {
                 <span>↗</span>
               </a>
             </div>
-          </div>
-        )}
+          )}
+          <FooterAlertsSignup />
+        </div>
       </div>
 
       {/* Bottom Bar: Copyright and Nav Links */}
