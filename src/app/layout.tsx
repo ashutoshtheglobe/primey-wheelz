@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import { VehicleAlertsPopup } from "@/components/VehicleAlertsSignup";
 import { WebsiteProvider } from "@/context/WebsiteContext";
 import { fetchWebsiteConfig } from "@/services/backendApi";
 
@@ -74,6 +75,7 @@ export default async function RootLayout({
           <Header />
           <main className="flex-grow bg-black">{children}</main>
           <Footer />
+          <VehicleAlertsPopup />
         </WebsiteProvider>
       </body>
     </html>
